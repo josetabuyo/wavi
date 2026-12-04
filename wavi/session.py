@@ -1251,6 +1251,159 @@ def _normalize_name(s: str) -> str:
 _INITIALS_RE = re.compile(r"^[^\W\d_]{1,3}$")
 
 
+# ── Group members (wavi members) ─────────────────────────────────────────────
+# DOM signals (2026-12-04, WA Web es-AR):
+#   - The group info drawer is the visible <section> whose text has
+#     "N miembros"; member rows are its [role=listitem] after that header.
+#   - Saved contacts show only their name (+ status); unsaved ones show
+#     "~PushName" and the phone number; an initials avatar ("F") may come
+#     first; admins carry "Admin. del grupo". "N más" expands the list inline.
+#   - Clicking a row opens "Info. del contacto" (phone in its text); Escape
+#     goes back to the group info.
+# Vision fallback: OCR the drawer — names are the bold lines, phones match
+# _PHONE_LINE_RE, the "N más" button is a plain text row.
+_MEMBERS_SECTION = r"""
+const sec = [...document.querySelectorAll('section')].find(s => {
+    const r = s.getBoundingClientRect();
+    return r.width > 50 && r.height > 50 && /\d+ miembros/.test(s.innerText || '');
+});
+"""
+
+_MEMBERS_STATE_JS = "() => {" + _MEMBERS_SECTION + r"""
+    if (!sec) return null;
+    const m = (sec.innerText || '').match(/(\d+) miembros/);
+    const skip = /^(Añadir miembro|Enlace de invitación al grupo|\d+:\d+)$/;
+    const rows = [];
+    for (const it of sec.querySelectorAll('[role=listitem]')) {
+        const lines = (it.innerText || '').split('\n').map(x => x.trim()).filter(Boolean);
+        if (!lines.length || skip.test(lines[0])) continue;
+        if (!it.querySelector('[title]')) continue;
+        const r = it.getBoundingClientRect();
+        rows.push({lines, x: r.left + r.width / 2, y: r.top + r.height / 2,
+                   visible: r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight});
+    }
+    const more = [...sec.querySelectorAll('[role=button]')]
+        .some(b => /^\d+ más$/.test((b.innerText || '').trim()));
+    let el = sec, scroll = null;
+    while (el && el !== document.body) {
+        const st = getComputedStyle(el);
+        if (/(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight) {
+            scroll = {top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight};
+            break;
+        }
+        el = el.parentElement;
+    }
+    return {count: m ? parseInt(m[1], 10) : null, rows, more, scroll};
+}"""
+
+_MEMBERS_EXPAND_JS = "() => {" + _MEMBERS_SECTION + r"""
+    if (!sec) return false;
+    const b = [...sec.querySelectorAll('[role=button]')]
+        .find(b => /^\d+ más$/.test((b.innerText || '').trim()));
+    if (!b) return false;
+    b.click();
+    return true;
+}"""
+
+_MEMBERS_SCROLL_JS = "(px) => {" + _MEMBERS_SECTION + r"""
+    if (!sec) return null;
+    let el = sec;
+    while (el && el !== document.body) {
+        const st = getComputedStyle(el);
+        if (/(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight) {
+            const before = el.scrollTop;
+            if (px === null) el.scrollTop = 0; else el.scrollTop += px;
+            return {before, after: el.scrollTop};
+        }
+        el = el.parentElement;
+    }
+    return null;
+}"""
+
+_MEMBER_ROW_CENTER_JS = "(key) => {" + _MEMBERS_SECTION + r"""
+    if (!sec) return null;
+    for (const it of sec.querySelectorAll('[role=listitem]')) {
+        const lines = (it.innerText || '').split('\n').map(x => x.trim()).filter(Boolean);
+        if (lines.join('\n') !== key) continue;
+        it.scrollIntoView({block: 'center'});
+        const r = it.getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+    }
+    return null;
+}"""
+
+# Lines of the visible right-hand drawers that are not the group info —
+# i.e. the "Info. del contacto" opened by clicking a member.
+_CONTACT_DRAWER_LINES_JS = r"""() => {
+    const out = [];
+    for (const s of document.querySelectorAll('section')) {
+        const r = s.getBoundingClientRect();
+        if (r.width < 50 || r.height < 50) continue;
+        const t = s.innerText || '';
+        if (/\d+ miembros/.test(t)) continue;
+        out.push(...t.split('\n').map(x => x.trim()).filter(Boolean));
+    }
+    return out;
+}"""
+
+_PHONE_LINE_RE = re.compile(r"^\+?\d[\d\s\-().]{5,}\d$")
+_ADMIN_RE = re.compile(r"^(admin\.? del grupo|group admin|admin)$", re.I)
+_SELF_NAMES = {"tú", "tu", "you"}
+
+
+def _parse_member_row(lines: list[str]) -> dict:
+    """One group-info member row (its innerText LINES) as
+    {name, phone, saved, admin, self, status}.
+
+    "Tú" is the session's own account; a leading initials avatar ("F") is
+    skipped; "~Name" is an unsaved contact's push name (saved=False), whose
+    phone WA prints in the row; "Admin. del grupo" marks admins; what's
+    left is the status line."""
+    lines = [ln.strip() for ln in lines if ln and ln.strip()]
+    if len(lines) > 1 and _INITIALS_RE.match(lines[0]) and lines[0].isupper() \
+            and lines[1].startswith("~"):
+        lines = lines[1:]
+    out = {"name": None, "phone": None, "saved": True, "admin": False,
+           "self": False, "status": None}
+    if not lines:
+        return out
+    first, rest = lines[0], lines[1:]
+    if first.casefold() in _SELF_NAMES:
+        out["self"] = True
+        out["name"] = first
+        rest = [ln for ln in rest if not ln.lower().startswith("añadir etiqueta")]
+        if rest:
+            out["status"] = rest[0]  # the account's own push name
+        return out
+    if first.startswith("~"):
+        out["saved"] = False
+        first = first[1:].strip()
+    elif _PHONE_LINE_RE.match(first):
+        out["saved"] = False
+        out["phone"] = first
+        first = ""
+    out["name"] = first or None
+    status = []
+    for ln in rest:
+        if _ADMIN_RE.match(ln):
+            out["admin"] = True
+        elif out["phone"] is None and _PHONE_LINE_RE.match(ln):
+            out["phone"] = ln
+        else:
+            status.append(ln)
+    if status:
+        out["status"] = " ".join(status)
+    return out
+
+
+def _phone_in_lines(lines: list[str]) -> str | None:
+    """First line that is a whole phone number (contact-info drawer)."""
+    for ln in lines:
+        if _PHONE_LINE_RE.match(ln.strip()):
+            return ln.strip()
+    return None
+
+
 def _header_title(lines: list[str]) -> str | None:
     """The chat's display name among the header LINES: the first line, unless
     it is an initials avatar and a real name follows it."""
@@ -2179,6 +2332,112 @@ class WASession:
         await self._page.keyboard.press("Escape")
         await self._page.wait_for_timeout(800)
         return True
+
+    async def _open_group_info(self) -> dict:
+        """Open the info drawer of the chat on screen (click its header) and
+        return the members state; raise if it isn't a group."""
+        state = await self._page.evaluate(_MEMBERS_STATE_JS)
+        if state is None:
+            box = await self._page.evaluate(
+                "() => { const h = document.querySelector('#main header');"
+                " if (!h) return null; const r = h.getBoundingClientRect();"
+                " return [r.left + r.width * 0.3, r.top + r.height / 2]; }"
+            )
+            if not box:
+                raise RuntimeError("No hay un chat abierto.")
+            await self._page.mouse.click(*box)
+            for _ in range(10):
+                await self._page.wait_for_timeout(500)
+                state = await self._page.evaluate(_MEMBERS_STATE_JS)
+                if state:
+                    break
+        if not state:
+            await self.close_side_drawer()
+            raise RuntimeError("El chat abierto no es un grupo (no hay lista de miembros).")
+        return state
+
+    async def _collect_member_rows(self) -> tuple[int | None, list[list[str]]]:
+        """Expand "N más" and scroll the drawer top to bottom, collecting
+        every member row's lines once (WA may virtualize long lists)."""
+        state = await self._open_group_info()
+        if state.get("more"):
+            await self._page.evaluate(_MEMBERS_EXPAND_JS)
+            await self._page.wait_for_timeout(1200)
+        await self._page.evaluate(_MEMBERS_SCROLL_JS, None)
+        await self._page.wait_for_timeout(400)
+        seen: dict[str, list[str]] = {}
+        stale = 0
+        for _ in range(400):
+            state = await self._page.evaluate(_MEMBERS_STATE_JS) or {}
+            before = len(seen)
+            for row in state.get("rows", []):
+                seen.setdefault("\n".join(row["lines"]), row["lines"])
+            if state.get("more"):
+                await self._page.evaluate(_MEMBERS_EXPAND_JS)
+                await self._page.wait_for_timeout(1200)
+                continue
+            moved = await self._page.evaluate(_MEMBERS_SCROLL_JS, 600)
+            await self._page.wait_for_timeout(350)
+            if not moved or moved["after"] == moved["before"]:
+                stale += 1 if len(seen) == before else 0
+                if stale >= 2 or not moved:
+                    break
+        return state.get("count"), list(seen.values())
+
+    async def _member_phone(self, key: str) -> str | None:
+        """Open one member's "Info. del contacto" (row KEY = its lines
+        joined by \\n), read the phone, go back to the group info."""
+        pt = None
+        for attempt in range(60):
+            pt = await self._page.evaluate(_MEMBER_ROW_CENTER_JS, key)
+            if pt:
+                break
+            if await self._page.evaluate(_MEMBERS_EXPAND_JS):
+                await self._page.wait_for_timeout(1200)
+                continue
+            if attempt == 0:
+                await self._page.evaluate(_MEMBERS_SCROLL_JS, None)
+            else:
+                moved = await self._page.evaluate(_MEMBERS_SCROLL_JS, 600)
+                if not moved or moved["after"] == moved["before"]:
+                    return None
+            await self._page.wait_for_timeout(350)
+        if not pt:
+            return None
+        await self._page.wait_for_timeout(300)
+        pt = await self._page.evaluate(_MEMBER_ROW_CENTER_JS, key) or pt
+        await self._page.mouse.click(*pt)
+        phone = None
+        for _ in range(8):
+            await self._page.wait_for_timeout(400)
+            phone = _phone_in_lines(await self._page.evaluate(_CONTACT_DRAWER_LINES_JS))
+            if phone:
+                break
+        # Back to the group info: Escape leaves the contact drawer; check
+        # the members list is there again before the next row.
+        await self._page.keyboard.press("Escape")
+        for _ in range(6):
+            await self._page.wait_for_timeout(400)
+            if await self._page.evaluate(_MEMBERS_STATE_JS):
+                break
+        return phone
+
+    async def group_members(self, *, numbers: bool = True, progress=None) -> dict:
+        """Members of the group chat on screen: {count, members:[{name,
+        phone, saved, admin, self, status}]}. Unsaved members' phones come
+        from the list itself; with NUMBERS, saved contacts' phones are read
+        from each one's "Info. del contacto" (one click per member). Leaves
+        the info drawer closed. Reads only: nothing is sent or changed."""
+        count, rows = await self._collect_member_rows()
+        members = [_parse_member_row(lines) for lines in rows]
+        if numbers:
+            todo = [i for i, m in enumerate(members) if not m["phone"] and not m["self"]]
+            for n, i in enumerate(todo, 1):
+                if progress:
+                    progress(n, len(todo), members[i]["name"])
+                members[i]["phone"] = await self._member_phone("\n".join(rows[i]))
+        await self.close_side_drawer()
+        return {"count": count, "members": members}
 
     async def get_chat_scroll_state(self) -> dict | None:
         """Return {scrollTop, scrollHeight, clientHeight} of the chat container, or None."""

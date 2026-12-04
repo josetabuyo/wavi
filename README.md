@@ -20,6 +20,7 @@ CLI tool for WhatsApp Web automation. Extracts message history using a vision pi
 | `wavi media <contact>` | Download a chat's videos, photos and documents (full files) + `media.json` | Media viewer / chat (DOM) |
 | `wavi check-updates [session]` | Detect new inbound messages in sidebar | DOM |
 | `wavi list-contacts [session]` | List all contacts in the "New chat" panel | DOM |
+| `wavi members <group>` | List a group's participants with name and phone number (admins and yourself marked). Unsaved members' numbers come from the list; saved contacts' are read from each one's contact info (~2 s each; `--no-numbers` skips it). `--json-out` | DOM (temporary bridge) |
 | `wavi queue [session]` | Show operation queue status | — |
 | `wavi stop [session]` | Gracefully shut down the Chrome daemon | — |
 | `wavi alias set <name> <session>` | Assign a friendly alias to a session | — |

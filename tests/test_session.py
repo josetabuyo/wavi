@@ -2071,3 +2071,46 @@ def test_same_emoji_ignores_skin_tone():
     from wavi.session import _same_emoji, _strip_vs
     assert _same_emoji("👍🏻", "👍")
     assert _strip_vs("👍🏽") in _strip_vs("Reacción 👍🏻. Ver reacciones")
+
+
+class TestParseMemberRow:
+    """wavi members: one group-info row (innerText lines, as WA Web shows
+    them — captured 2026-12-04) → {name, phone, saved, admin, self, status}."""
+
+    def test_saved_contact_with_status(self):
+        from wavi.session import _parse_member_row
+        m = _parse_member_row(["Matias Becerro", "Disponible"])
+        assert m == {"name": "Matias Becerro", "phone": None, "saved": True,
+                     "admin": False, "self": False, "status": "Disponible"}
+
+    def test_unsaved_admin_with_initials_avatar(self):
+        from wavi.session import _parse_member_row
+        m = _parse_member_row(["C", "~Camilo", "Admin. del grupo", "+54 9 11 2297-7541"])
+        assert m["name"] == "Camilo" and m["phone"] == "+54 9 11 2297-7541"
+        assert m["admin"] and not m["saved"] and m["status"] is None
+
+    def test_unsaved_without_push_name(self):
+        from wavi.session import _parse_member_row
+        m = _parse_member_row(["~", "+54 9 11 2850-4552"])
+        assert m["name"] is None and m["phone"] == "+54 9 11 2850-4552" and not m["saved"]
+
+    def test_self_row(self):
+        from wavi.session import _parse_member_row
+        m = _parse_member_row(["Tú", "Añadir etiqueta de miembro", "Jo-Z-Buyo"])
+        assert m["self"] and m["name"] == "Tú" and m["status"] == "Jo-Z-Buyo" and m["phone"] is None
+
+    def test_single_letter_saved_name_is_not_an_avatar(self):
+        from wavi.session import _parse_member_row
+        assert _parse_member_row(["J", "Ocupado"])["name"] == "J"
+
+    def test_status_with_digits_is_not_a_phone(self):
+        from wavi.session import _parse_member_row
+        m = _parse_member_row(["Ana", "Llamame al 4567 después de las 18"])
+        assert m["phone"] is None and m["status"].startswith("Llamame")
+
+    def test_phone_in_contact_drawer(self):
+        from wavi.session import _phone_in_lines
+        lines = ["Vito Bagni", "Otra categoría", "Info. y número de teléfono",
+                 "+54 9 3417 44-7881", "1 grupo en común"]
+        assert _phone_in_lines(lines) == "+54 9 3417 44-7881"
+        assert _phone_in_lines(["Sin número", "Disponible"]) is None

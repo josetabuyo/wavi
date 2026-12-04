@@ -1635,6 +1635,82 @@ def open_chat(session: str, contact: str, pick: int | None, screenshot_out: str 
                 sys.exit(1)
 
 
+# ── members ───────────────────────────────────────────────────────────────────
+
+@main.command("members")
+@click.argument("session", default="default")
+@click.argument("group")
+@click.option("--pick", type=int, default=None,
+              help="Pick option N (1-based) when GROUP is ambiguous.")
+@click.option("--no-numbers", is_flag=True,
+              help="Don't open each saved contact to read its number (fast: names only, "
+                   "plus the numbers WA already shows for unsaved members).")
+@click.option("--json-out", is_flag=True, help="Print the result as JSON.")
+def members_cmd(session: str, group: str, pick: int | None, no_numbers: bool, json_out: bool):
+    """List the participants of GROUP with name and phone number — sends nothing.
+
+    Reads the group's info panel: "N más" is expanded and the list scrolled
+    to the end. Unsaved members ("~Name") come with the number WA prints;
+    for saved contacts the number is read from each one's contact info (one
+    click each — about 2 s per member; --no-numbers skips it).
+
+    \b
+    Example:
+      wavi members default "Nacional Córdoba"
+      wavi members default "BJJ Guerreros" --json-out
+    """
+    import json as _json
+
+    profile = _profile(session)
+
+    def _progress(n: int, total: int, name: str | None) -> None:
+        click.echo(f"  número {n}/{total}: {name or '?'}", err=True)
+
+    async def _go() -> dict:
+        from wavi.session import WASession
+        s = WASession(profile)
+        try:
+            status = await s.connect()
+            if status != "restored":
+                raise RuntimeError(f"Sesión no autenticada (estado={status}). Ejecutá 'wavi connect' primero.")
+            await s.navigate_to_contact(group, pick=pick)
+            title = await s.open_chat_title()
+            result = await s.group_members(numbers=not no_numbers, progress=_progress)
+            result["group"] = title or group
+            return result
+        finally:
+            await s.close()
+
+    from wavi.queue import is_locked, session_lock
+    if is_locked(profile):
+        click.echo(f"Sesión '{session}' ocupada — esperando en cola...")
+
+    with session_lock(profile, "members", contact=group):
+        with _lazy_session(profile):
+            try:
+                result = asyncio.run(_go())
+            except RuntimeError as e:
+                click.echo(str(e), err=True)
+                sys.exit(1)
+
+    if json_out:
+        click.echo(_json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    mem = result["members"]
+    count = result.get("count")
+    click.echo(f"{result['group']}: {len(mem)} miembros"
+               + (f" (WA dice {count})" if count is not None and count != len(mem) else ""))
+    for m in mem:
+        name = m["name"] or "(sin nombre)"
+        if m["self"]:
+            name = f"{name} ({m['status']})" if m.get("status") else name
+        elif not m["saved"]:
+            name = f"~{name}" if m["name"] else name
+        tags = [t for t, on in (("admin", m["admin"]), ("vos", m["self"])) if on]
+        phone = m["phone"] or ("" if m["self"] else "—")
+        click.echo(f"  {name:<34} {phone:<20} {' '.join(tags)}".rstrip())
+
+
 # ── add-contact ───────────────────────────────────────────────────────────────
 
 @main.command("add-contact")

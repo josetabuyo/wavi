@@ -124,6 +124,7 @@ wavi get [session] "Contact Name" --newest    # incremental: only new messages
 wavi get [session] "Contact Name" --grow --max-iter 20  # page through long chats
 wavi check-updates [session]                  # diff sidebar vs last snapshot
 wavi list-contacts [session]                  # list all contacts
+wavi members [session] <group>                # group participants: name + phone (--no-numbers = fast, --json-out)
 ```
 
 `wavi get`/`check-updates` read text via OCR over screenshots of the chat
