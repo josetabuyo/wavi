@@ -364,3 +364,16 @@ async def test_busy_document_is_never_clicked_again(tmp_path, monkeypatch):
     s._page.wait_for_timeout = AsyncMock(side_effect=lambda ms: _time.sleep(0.01))
     assert await download_chat_documents(s, tmp_path, today=TODAY) == []
     assert chat.clicks == 1
+
+
+@pytest.mark.asyncio
+async def test_timeout_overrides_the_document_wait(tmp_path, monkeypatch, capsys):
+    """`wavi media --timeout` replaces the size-based wait (DataLake, 2026-12-11:
+    a 52 MB zip WA took longer than 1 s/MB to hand over)."""
+    import wavi.media as media
+    monkeypatch.setattr(media, "DOC_RECLICK_S", 0)
+    s, chat = _chat_session([ZIP])
+    chat.click = AsyncMock()                                  # WA never hands it over
+    s._page.mouse.click = chat.click
+    assert await download_chat_documents(s, tmp_path, today=TODAY, timeout_s=0.01) == []
+    assert "a tiempo (0 s)" in capsys.readouterr().err

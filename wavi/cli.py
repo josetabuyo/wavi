@@ -1217,8 +1217,11 @@ def _audio_summary(bubbles) -> str | None:
 @click.option("--pick", type=int, default=None,
               help="Si el contacto es ambiguo, elegir la coincidencia N (1-based).")
 @click.option("--json-out", is_flag=True, help="Imprimir las entradas nuevas como JSON.")
+@click.option("--timeout", "timeout_s", type=float, default=None,
+              help="Segundos a esperar que WA entregue cada documento. "
+                   "Default: 120 + 3 por MB (52 MB ≈ 4,5 min).")
 def media(session: str, contact: str, kind: str, from_date: str | None, limit: int | None,
-          assets: str | None, pick: int | None, json_out: bool):
+          assets: str | None, pick: int | None, json_out: bool, timeout_s: float | None):
     """Bajar videos, fotos y documentos de un chat (archivo completo, no la miniatura).
 
     Recorre el chat del más nuevo al más viejo. Guarda fotos y videos como
@@ -1259,7 +1262,8 @@ def media(session: str, contact: str, kind: str, from_date: str | None, limit: i
             entries = []
             if "document" in kinds:
                 entries += await download_chat_documents(
-                    s, out_dir, from_date=from_date_obj, limit=limit, chat_name=contact)
+                    s, out_dir, from_date=from_date_obj, limit=limit, chat_name=contact,
+                    timeout_s=timeout_s)
             viewer_kinds = tuple(k for k in kinds if k != "document")
             left = limit - len(entries) if limit else None
             if viewer_kinds and left != 0:

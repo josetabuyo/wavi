@@ -206,10 +206,12 @@ _SIZE_RE = re.compile(r"([\d.,]+)\s*(B|KB|MB|GB)\b", re.I)
 _SIZE_UNITS = {"B": 1, "KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30}
 
 # WA fetches + decrypts the whole file before Chrome's download starts: allow
-# a base wait plus time per MB (a 510 MB zip gets ~10 min). Once Chrome writes,
-# a stall this long with no new bytes is a failure.
-DOC_BEGIN_BASE_S = 90
-DOC_BEGIN_PER_MB_S = 1.0
+# a base wait plus time per MB (a 510 MB zip gets ~30 min). A 52 MB zip
+# missed 1 s/MB twice (DataLake, 2026-12-11): 3 s/MB, and `wavi media
+# --timeout` overrides it. Once Chrome writes, a stall this long with no new
+# bytes is a failure.
+DOC_BEGIN_BASE_S = 120
+DOC_BEGIN_PER_MB_S = 3.0
 DOC_STALL_S = 60
 # A click on a document WA hasn't prepared yet only prepares it (the bubble
 # shows a busy state, then goes back to idle) — the save needs another click
@@ -485,7 +487,8 @@ class _ChromeDownloads:
                     return None
                 continue
             if time.monotonic() > deadline:
-                print(f"[wavi] media: WA no entregó {label} a tiempo", file=sys.stderr)
+                print(f"[wavi] media: WA no entregó {label} a tiempo ({begin_within_s:.0f} s) — "
+                      f"reintentá con --timeout más alto", file=sys.stderr)
                 return None
             if poke:
                 await poke()
@@ -494,7 +497,8 @@ class _ChromeDownloads:
         self.state.clear()
 
 
-async def _download_document(page, downloads: _ChromeDownloads, doc: dict) -> Path | None:
+async def _download_document(page, downloads: _ChromeDownloads, doc: dict,
+                             timeout_s: float | None = None) -> Path | None:
     """Click DOC and wait for Chrome to write it. Returns the file, or None."""
     downloads.start()
     pos = await page.evaluate(_DOCUMENT_POS_JS, doc["id"])
@@ -524,7 +528,8 @@ async def _download_document(page, downloads: _ChromeDownloads, doc: dict) -> Pa
 
     size_mb = (parse_size(doc.get("size")) or 0) / (1 << 20)
     try:
-        return await downloads.wait(doc["file"], DOC_BEGIN_BASE_S + DOC_BEGIN_PER_MB_S * size_mb, poke)
+        begin_s = timeout_s or DOC_BEGIN_BASE_S + DOC_BEGIN_PER_MB_S * size_mb
+        return await downloads.wait(doc["file"], begin_s, poke)
     finally:
         if preview:
             await page.keyboard.press("Escape")
@@ -544,10 +549,10 @@ async def _download_from_viewer(page, downloads: _ChromeDownloads, label: str) -
 
 
 async def _save_document(page, downloads: _ChromeDownloads, doc: dict, when: _DateTime | None,
-                         out_dir: Path, chat_name: str) -> dict | None:
+                         out_dir: Path, chat_name: str, timeout_s: float | None = None) -> dict | None:
     """Download DOC and move it to OUT_DIR under its final name.
     Returns its manifest entry, or None if it could not be downloaded."""
-    got = await _download_document(page, downloads, doc)
+    got = await _download_document(page, downloads, doc, timeout_s)
     if got is None:
         return None
     sender = "Tú" if doc["out"] else (doc["sender"] or chat_name)
@@ -584,6 +589,7 @@ async def download_chat_documents(
     max_scrolls: int = 40,
     today: _Date | None = None,
     chat_name: str = "",
+    timeout_s: float | None = None,
 ) -> list[dict]:
     """Download the open chat's documents (zip, xlsx, pdf…), newest → oldest,
     into OUT_DIR, keeping their original names. Same manifest (media.json) and
@@ -619,7 +625,7 @@ async def download_chat_documents(
                         break
                     if doc["id"] in known_keys:
                         continue
-                    entry = await _save_document(page, downloads, doc, when, out_dir, chat_name)
+                    entry = await _save_document(page, downloads, doc, when, out_dir, chat_name, timeout_s)
                     if entry:
                         manifest.append(entry)
                         new_entries.append(entry)
