@@ -1037,6 +1037,13 @@ def get(session: str, contact: str, assets: str | None, headless: bool, json_out
     iteration. iter_000/ holds the initial capture; subsequent iterations go
     toward the past. history_bubbles.json aggregates all deduplicated messages.
 
+    \b
+    Usually you want only part of it:
+      --newest            only what arrived since the last capture (fast)
+      --from YYYY-MM-DD   everything since that date
+    With neither, it scrolls the WHOLE history (up to --max-iter, 10+ min on
+    a long group) and replaces any previous capture.
+
     NOTE: photos and videos are not detected by the vision pipeline.
     """
     from datetime import date as _Date
@@ -1064,6 +1071,15 @@ def get(session: str, contact: str, assets: str | None, headless: bool, json_out
     if fill_audios and not (assets_dir / "history_bubbles.json").exists():
         click.echo(f"Error: no hay historial en {assets_dir} — corré primero 'wavi get'.", err=True)
         sys.exit(1)
+
+    full = not (newest or grow or fill_audios or from_date)
+    if full and max_iter >= 50:
+        had = (assets_dir / "history_bubbles.json").exists()
+        click.echo(
+            f"[wavi] get: sin --newest ni --from recorre TODO el historial (hasta {max_iter} "
+            f"iteraciones; en un grupo largo, 10+ min)"
+            + (" y reemplaza la captura que ya existe" if had else "")
+            + ". Solo lo nuevo: --newest. Desde una fecha: --from AAAA-MM-DD.", err=True)
 
     if assets_dir.exists() and not newest and not grow and not fill_audios:
         shutil.rmtree(assets_dir)

@@ -119,13 +119,20 @@ stale screenshot: press the button again anytime for a fresh QR.
 ## Capture & monitor
 
 ```bash
-wavi get [session] "Contact Name"             # full message history
-wavi get [session] "Contact Name" --newest    # incremental: only new messages
+wavi get [session] "Contact Name" --newest    # what's new since the last capture — the usual call
+wavi get [session] "Contact Name" --from 2026-12-10  # everything since a date
+wavi get [session] "Contact Name"             # WHOLE history: slow (10+ min on a long group)
 wavi get [session] "Contact Name" --grow --max-iter 20  # page through long chats
 wavi check-updates [session]                  # diff sidebar vs last snapshot
 wavi list-contacts [session]                  # list all contacts
 wavi members [session] <group>                # group participants: name + phone (--no-numbers = fast, --json-out)
 ```
+
+**Pick the narrowest `get`.** "Read the latest", "what did they say", "anything
+new" → `--newest` (or `--from` a recent date if there is no capture yet). A bare
+`wavi get` scrolls the entire chat and replaces the previous capture: use it
+only when the whole history is really the point. Piping it to `| tail` does
+not make it shorter — it still walks everything.
 
 `wavi get`/`check-updates` read text via OCR over screenshots of the chat
 (voice notes are downloaded and transcribed). Photos, videos and documents
