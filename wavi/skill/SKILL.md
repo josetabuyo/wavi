@@ -191,6 +191,54 @@ audio track to transcribe it.
 wavi send [session] "Contact Name" "message text"
 ```
 
+### How to write the message — one idea per line
+
+**General rule for every message you write: one concept per line, never a
+running block of text.** It also applies to `wavi reply`, `wavi edit` and the
+caption of an `--attach`. If the human dictated the exact wording, keep their
+words and only break the lines.
+
+Bad — greeting, diagnosis and instructions in one paragraph:
+
+```
+Joel, LAS quedó bien instalado, pero falta abrir tu agente System, así que abrí una PowerShell nueva y pegá lo que te mando abajo.
+```
+
+Good:
+
+```
+Joel, LAS quedó bien instalado.
+Falta abrir tu agente System.
+Abrí una PowerShell nueva.
+Pegá lo que te mando abajo.
+```
+
+Pass the line breaks as real ones, inside the quotes:
+
+```bash
+wavi send [session] "Joel" 'Joel, LAS quedó bien instalado.
+Falta abrir tu agente System.
+Abrí una PowerShell nueva.
+Pegá lo que te mando abajo.'
+
+wavi send [session] "Joel" $'Primera línea.\nSegunda línea.'   # same, on one line (bash/zsh)
+```
+
+It goes out as ONE message with its line breaks (wavi presses Shift+Enter
+between lines and Enter only at the end). Don't write `"uno\ndos"` in plain
+quotes: the shell passes a literal backslash-n and that is what gets sent.
+Text with apostrophes, quotes or `$`: use a quoted heredoc, nothing in it is
+expanded:
+
+```bash
+MSG=$(cat <<'EOF'
+It's ready.
+It costs $20.
+EOF
+)
+wavi send [session] "Joel" "$MSG"
+```
+
 ### Attachments
 
 ```bash
@@ -278,6 +326,8 @@ wavi edit [session] "Contact Name" "atías, ya vi" "Matías, ya vi" --fragment  
 wavi edit [session] "Contact Name" "a las 5" "Nos vemos a las 6 en la oficina" # replace the whole text
 ```
 
+New text: one idea per line, same rule and same quoting as in **Send**.
+
 MATCH must identify exactly one of **your own** messages on screen
 (accent/case-insensitive; wavi scrolls up a few screens if it isn't visible, and opens
 long messages WhatsApp cuts with "… Leer más", so a fragment past the cut works too). It fails without touching anything when nothing
@@ -293,6 +343,8 @@ wavi reply [session] "Contact Name" "subí el video" "Gracias, ya lo veo"
 wavi reply [session] "Group" "a qué hora" "A las 9" --from "Mamá"   # only that sender's messages
 wavi reply [session] "Group" "video" "Este" --index 2               # 2nd of several matches, oldest first
 ```
+
+Reply text: one idea per line, same rule and same quoting as in **Send**.
 
 MATCH must identify exactly one message, yours or anyone's
 (accent/case-insensitive). The message is found **by vision** — OCR of the

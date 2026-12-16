@@ -3232,7 +3232,9 @@ class WASession:
         afterwards — a mention renders as the participant's full name, so the
         caller must verify against this, not against TEXT.
         """
-        lines = text.split("\n")
+        # Playwright types "\r" as a bare Enter, which sends the message cut
+        # at its first line: CRLF / CR text (Windows) becomes plain "\n".
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         expected: list[str] = []
         for i, full in enumerate(lines):
             line = full

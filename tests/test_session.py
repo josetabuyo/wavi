@@ -1033,6 +1033,23 @@ class TestSendMessageGuards:
         assert s._page.keyboard.type.call_count == 2   # one clean retry
 
 
+class TestMultilineMessage:
+    """A multi-line message goes out whole: Shift+Enter between lines, one
+    single Enter at the very end."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+    async def test_one_message_with_its_line_breaks(self, eol):
+        guards = TestSendMessageGuards()
+        s = guards._session(guards._base(**{"join(": "uno\ndos\n\ntres"}))
+        s._absorb_list_autoprefix = AsyncMock(side_effect=lambda line: line)
+        await s.send_message(eol.join(["uno", "dos", "", "tres"]))
+        typed = [c.args[0] for c in s._page.keyboard.type.call_args_list]
+        presses = [c.args[0] for c in s._page.keyboard.press.call_args_list]
+        assert typed == ["uno", "dos", "tres"]
+        assert presses == ["Shift+Enter"] * 3 + ["Enter"]
+
+
 class TestSendFiles:
     """send_files pastes the files into the compose box, captions WA's
     preview and waits for the upload — with send_message's guards, and the
